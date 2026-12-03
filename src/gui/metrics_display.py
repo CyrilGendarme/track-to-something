@@ -3,17 +3,47 @@
 from __future__ import annotations
 
 import logging
-import tkinter as tk
-from tkinter import ttk
 from dataclasses import dataclass
 from typing import Optional
 import threading
 
+from PyQt6.QtWidgets import QHBoxLayout, QLabel, QProgressBar, QTabWidget, QWidget
+
 from src.analysis.tiers.features import FastFeatures, MediumFeatures, SlowFeatures
 from src.analysis.bpm_detectors import BPMEstimate, consensus_bpm
-from src.gui.theme import BG, BG_PANEL, BG_CARD, FG, FG_DIM, ACCENT, ACCENT2, FONT_UI, FONT_BOLD
+from qt_ui_kit import ScrollableFrame, call_in_ui, set_role, vbox
+from qt_ui_kit.theme import ACCENT_TEXT, FG_BRIGHT, FONT_BOLD, FONT_MONO, SPACE_SM, font
+
+# Live values use the kit's monospace font so digits stay aligned; the
+# consensus BPM is one size larger and bold.
+FONT_VALUE = FONT_MONO
+FONT_CONSENSUS = (FONT_MONO[0], FONT_MONO[1] + 1, "bold")
 
 logger = logging.getLogger(__name__)
+
+
+def _chars(widget: QWidget, count: int) -> int:
+    """Pixel width of ``count`` average characters in the widget's font (Tk ``width=``)."""
+    return widget.fontMetrics().averageCharWidth() * count
+
+
+def _value_label(text: str, font_spec: tuple, colour: str, min_chars: int) -> QLabel:
+    """Live value label: fixed font and colour, at least ``min_chars`` wide (grows, never truncates)."""
+    label = QLabel(text)
+    label.setFont(font(font_spec))
+    label.setStyleSheet(f"color: {colour};")
+    label.setMinimumWidth(_chars(label, min_chars))
+    return label
+
+
+def _meter(width: int) -> QProgressBar:
+    """Thin 0-100 bar (ttk.Progressbar)."""
+    bar = QProgressBar()
+    bar.setRange(0, 100)
+    bar.setValue(0)
+    bar.setTextVisible(False)
+    bar.setFixedWidth(width)
+    return bar
 
 # Human-friendly labels for each BPM detector method (see src/analysis/bpm_detectors.py)
 BPM_METHOD_LABELS: dict[str, str] = {
@@ -35,17 +65,16 @@ class MetricField:
     bar_max: float = 1.0
 
 
-class RealTimeMetricsDisplay(ttk.Frame):
+class RealTimeMetricsDisplay(QWidget):
     """Display panel showing real-time audio analysis metrics."""
     
-    def __init__(self, parent: tk.Widget, **kwargs):
+    def __init__(self, parent: QWidget | None = None):
         """Initialize metrics display.
         
         Args:
-            parent: Parent tkinter widget
-            **kwargs: Additional frame arguments
+            parent: Parent widget
         """
-        super().__init__(parent, **kwargs)
+        super().__init__(parent)
         
         self.fast_features: Optional[FastFeatures] = None
         self.medium_features: Optional[MediumFeatures] = None
@@ -57,15 +86,15 @@ class RealTimeMetricsDisplay(ttk.Frame):
         self.last_bpm_value: Optional[float] = None
         
         # Initialize widget references FIRST (before tab creation)
-        self.value_labels: dict[str, ttk.Label] = {}
-        self.progress_bars: dict[str, ttk.Progressbar] = {}
-        self.bool_indicators: dict[str, tk.Canvas] = {}
+        self.value_labels: dict[str, QLabel] = {}
+        self.progress_bars: dict[str, QProgressBar] = {}
+        self.bool_indicators: dict[str, QWidget] = {}
         
         # Per-method BPM rows, created lazily as methods are first reported
-        self.bpm_rows_frame: Optional[ttk.Frame] = None
-        self.bpm_value_labels: dict[str, ttk.Label] = {}
-        self.bpm_conf_bars: dict[str, ttk.Progressbar] = {}
-        self.bpm_consensus_label: Optional[ttk.Label] = None
+        self.bpm_rows_frame: Optional[ScrollableFrame] = None
+        self.bpm_value_labels: dict[str, QLabel] = {}
+        self.bpm_conf_bars: dict[str, QProgressBar] = {}
+        self.bpm_consensus_label: Optional[QLabel] = None
         
         # Define all metrics to display
         self.metrics = {
@@ -103,43 +132,43 @@ class RealTimeMetricsDisplay(ttk.Frame):
         }
         
         # Create notebook with tabs for each tier
-        self.notebook = ttk.Notebook(self)
-        self.notebook.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+        self.notebook = QTabWidget()
+        vbox(self.notebook, parent=self)
         
         # Create tabs
         self.tabs = {}
         for tier in ["fast", "medium", "slow"]:
             tab = self._create_tier_tab(tier)
             self.tabs[tier] = tab
-            self.notebook.add(tab, text=tier.upper())
+            self.notebook.addTab(tab, tier.upper())
         
         # Dedicated tab showing every BPM detection method side by side
         bpm_tab = self._create_bpm_tab()
         self.tabs["bpm"] = bpm_tab
-        self.notebook.add(bpm_tab, text="BPM METHODS")
+        self.notebook.addTab(bpm_tab, "BPM METHODS")
 
         # Every widget change costs a Windows repaint (at 125 Hz, ~30 changing
         # widgets tripled the refresh period), so only the visible tab is
         # updated, and only widgets whose shown value actually changed.
         self._shown: dict[tuple[int, str], object] = {}
-        self.notebook.bind("<<NotebookTabChanged>>", lambda _event: self._refresh_visible_tab())
+        self.notebook.currentChanged.connect(lambda _index: self._refresh_visible_tab())
 
     def _visible_tab(self) -> str | None:
-        selected = self.notebook.select()
-        return next((name for name, tab in self.tabs.items() if str(tab) == selected), None)
+        selected = self.notebook.currentWidget()
+        return next((name for name, tab in self.tabs.items() if tab is selected), None)
 
     def _refresh_visible_tab(self) -> None:
         self._update_display()
         self._update_bpm_display()
 
-    def _set(self, widget: tk.Widget, option: str, value: object) -> None:
-        """``widget.config(option=value)``, skipped when it already shows that value."""
-        key = (id(widget), option)
+    def _set(self, widget: QWidget, setter: str, value: object) -> None:
+        """``widget.<setter>(value)`` (e.g. setText, setValue), skipped when it already shows that value."""
+        key = (id(widget), setter)
         if self._shown.get(key) != value:
             self._shown[key] = value
-            widget.config(**{option: value})
+            getattr(widget, setter)(value)
 
-    def _create_bpm_tab(self) -> ttk.Frame:
+    def _create_bpm_tab(self) -> ScrollableFrame:
         """Create the tab listing each BPM detection method's estimate.
         
         Rows are created lazily per-method the first time a result for that
@@ -147,34 +176,22 @@ class RealTimeMetricsDisplay(ttk.Frame):
         optional detectors (aubio/madmom/essentia) are available isn't known
         until the first analysis pass completes.
         """
-        tab_frame = ttk.Frame(self.notebook)
-        tab_frame.pack(fill=tk.BOTH, expand=True)
+        tab_frame = ScrollableFrame(padding=SPACE_SM, spacing=SPACE_SM)
         
-        canvas = tk.Canvas(tab_frame, bg=BG_PANEL, highlightthickness=0)
-        scrollbar = ttk.Scrollbar(tab_frame, orient="vertical", command=canvas.yview)
-        scrollable_frame = ttk.Frame(canvas)
+        # Consensus row (confidence-weighted average of all methods) up top.
+        # Its value label only has a minimum width, so "(conf 0.80)" is never cut.
+        name_label = QLabel("Consensus BPM:")
+        name_label.setFont(font(FONT_BOLD))
+        name_label.setFixedWidth(_chars(name_label, 28))
+        self.bpm_consensus_label = _value_label("—", FONT_CONSENSUS, FG_BRIGHT, 20)
+        consensus_row = QHBoxLayout()
+        consensus_row.setSpacing(10)
+        consensus_row.addWidget(name_label)
+        consensus_row.addWidget(self.bpm_consensus_label, 1)
+        tab_frame.get_layout().addLayout(consensus_row)
+        tab_frame.get_layout().addSpacing(SPACE_SM)
         
-        scrollable_frame.bind(
-            "<Configure>",
-            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
-        )
-        
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
-        canvas.configure(yscrollcommand=scrollbar.set)
-        
-        # Consensus row (confidence-weighted average of all methods) up top
-        consensus_row = ttk.Frame(scrollable_frame)
-        consensus_row.pack(fill=tk.X, padx=10, pady=(5, 10))
-        ttk.Label(consensus_row, text="Consensus BPM:", width=28, font=FONT_BOLD).pack(side=tk.LEFT, padx=(0, 10))
-        self.bpm_consensus_label = ttk.Label(
-            consensus_row, text="—", width=20, font=("Courier", 11, "bold"), foreground=ACCENT2
-        )
-        self.bpm_consensus_label.pack(side=tk.LEFT)
-        
-        self.bpm_rows_frame = scrollable_frame
-        
-        canvas.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
+        self.bpm_rows_frame = tab_frame
         
         return tab_frame
     
@@ -183,22 +200,22 @@ class RealTimeMetricsDisplay(ttk.Frame):
         if method in self.bpm_value_labels or self.bpm_rows_frame is None:
             return
         
-        row_frame = ttk.Frame(self.bpm_rows_frame)
-        row_frame.pack(fill=tk.X, padx=10, pady=4)
-        
         label_text = BPM_METHOD_LABELS.get(method, method.replace("_", " ").title())
-        ttk.Label(row_frame, text=label_text + ":", width=28, font=FONT_UI).pack(side=tk.LEFT, padx=(0, 10))
+        name_label = QLabel(label_text + ":")
+        name_label.setFixedWidth(_chars(name_label, 28))
         
-        value_container = ttk.Frame(row_frame)
-        value_container.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        
-        confidence_bar = ttk.Progressbar(value_container, length=100, maximum=100, mode="determinate")
-        confidence_bar.pack(side=tk.LEFT, padx=(0, 10))
+        confidence_bar = _meter(100)
         self.bpm_conf_bars[method] = confidence_bar
         
-        value_label = ttk.Label(value_container, text="—", width=22, font=("Courier", 10), foreground=ACCENT)
-        value_label.pack(side=tk.LEFT)
+        value_label = _value_label("—", FONT_VALUE, ACCENT_TEXT, 22)
         self.bpm_value_labels[method] = value_label
+
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(name_label)
+        row.addWidget(confidence_bar)
+        row.addWidget(value_label, 1)
+        self.bpm_rows_frame.get_layout().addLayout(row)
     
     def update_bpm_estimates(self, estimates: dict[str, BPMEstimate]) -> None:
         """Update displayed values with the latest per-method BPM estimates.
@@ -209,7 +226,7 @@ class RealTimeMetricsDisplay(ttk.Frame):
         """
         with self.lock:
             self.bpm_estimates = estimates
-        self.after(0, self._update_bpm_display)
+        call_in_ui(self._update_bpm_display)
     
     def _update_bpm_display(self) -> None:
         """Update the BPM methods tab (called on main thread)."""
@@ -232,16 +249,16 @@ class RealTimeMetricsDisplay(ttk.Frame):
                 text = f"{estimate.bpm:6.1f} BPM  (conf {estimate.confidence:.2f})"
             
             if value_label is not None:
-                self._set(value_label, "text", text)
+                self._set(value_label, "setText", text)
             if conf_bar is not None:
-                self._set(conf_bar, "value", round(estimate.confidence * 100) if estimate.available else 0)
+                self._set(conf_bar, "setValue", round(estimate.confidence * 100) if estimate.available else 0)
 
         if self.bpm_consensus_label is not None:
             bpm, confidence = consensus_bpm(estimates)
             text = "—" if bpm is None else f"{bpm:6.1f} BPM  (conf {confidence:.2f})"
-            self._set(self.bpm_consensus_label, "text", text)
+            self._set(self.bpm_consensus_label, "setText", text)
     
-    def _create_tier_tab(self, tier: str) -> ttk.Frame:
+    def _create_tier_tab(self, tier: str) -> ScrollableFrame:
         """Create a tab for displaying metrics from one tier.
         
         Args:
@@ -250,79 +267,52 @@ class RealTimeMetricsDisplay(ttk.Frame):
         Returns:
             Frame containing the tier metrics
         """
-        tab_frame = ttk.Frame(self.notebook)
-        tab_frame.pack(fill=tk.BOTH, expand=True)
-        
-        # Create a canvas with scrollbar for many metrics
-        canvas = tk.Canvas(tab_frame, bg=BG_PANEL, highlightthickness=0)
-        scrollbar = ttk.Scrollbar(tab_frame, orient="vertical", command=canvas.yview)
-        scrollable_frame = ttk.Frame(canvas)
-        
-        scrollable_frame.bind(
-            "<Configure>",
-            lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
-        )
-        
-        canvas.create_window((0, 0), window=scrollable_frame, anchor="nw")
-        canvas.configure(yscrollcommand=scrollbar.set)
+        tab_frame = ScrollableFrame(padding=SPACE_SM, spacing=SPACE_SM)
         
         # Get metrics for this tier
         tier_metrics = {k: v for k, v in self.metrics.items() if v.category == tier}
         
         # Create metric rows
         for metric_key, metric_def in tier_metrics.items():
-            self._create_metric_row(scrollable_frame, metric_key, metric_def)
-        
-        canvas.pack(side="left", fill="both", expand=True)
-        scrollbar.pack(side="right", fill="y")
+            self._create_metric_row(tab_frame, metric_key, metric_def)
         
         return tab_frame
     
-    def _create_metric_row(self, parent: ttk.Frame, metric_key: str, metric_def: MetricField) -> None:
+    def _create_metric_row(self, parent: ScrollableFrame, metric_key: str, metric_def: MetricField) -> None:
         """Create a row displaying one metric.
         
         Args:
-            parent: Parent frame
+            parent: Tab page (its layout gets the row)
             metric_key: Key for this metric
             metric_def: MetricField definition
         """
-        row_frame = ttk.Frame(parent)
-        row_frame.pack(fill=tk.X, padx=10, pady=5)
-        
+        row = QHBoxLayout()
+        row.setSpacing(10)
+
         # Label (left)
-        label = ttk.Label(row_frame, text=metric_def.label + ":", width=20, font=FONT_UI)
-        label.pack(side=tk.LEFT, padx=(0, 10))
-        
-        # Value container
-        value_container = ttk.Frame(row_frame)
-        value_container.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        
+        label = QLabel(metric_def.label + ":")
+        label.setFixedWidth(_chars(label, 20))
+        row.addWidget(label)
+
         # Progress bar (if enabled)
         if metric_def.show_bar:
-            progress = ttk.Progressbar(
-                value_container,
-                length=150,
-                maximum=100,
-                mode='determinate',
-            )
-            progress.pack(side=tk.LEFT, padx=(0, 10))
+            progress = _meter(150)
+            row.addWidget(progress)
             self.progress_bars[metric_key] = progress
-        
+
         # Value label
-        value_label = ttk.Label(
-            value_container,
-            text="—",
-            width=15,
-            font=("Courier", 10),
-            foreground=ACCENT,
-        )
-        value_label.pack(side=tk.LEFT)
+        value_label = _value_label("—", FONT_VALUE, ACCENT_TEXT, 15)
+        row.addWidget(value_label)
         self.value_labels[metric_key] = value_label
-        
+
         # Unit label
         if metric_def.unit:
-            unit_label = ttk.Label(value_container, text=metric_def.unit, font=FONT_UI, foreground=FG_DIM)
-            unit_label.pack(side=tk.LEFT, padx=(5, 0))
+            unit_label = QLabel(metric_def.unit)
+            set_role(unit_label, "dim")
+            row.addWidget(unit_label)
+
+        row.addStretch(1)
+        parent.get_layout().addLayout(row)
     
     def update_features(self, fast: Optional[FastFeatures], medium: Optional[MediumFeatures], slow: Optional[SlowFeatures]) -> None:
         """Update displayed metrics with new feature data.
@@ -338,7 +328,7 @@ class RealTimeMetricsDisplay(ttk.Frame):
             self.slow_features = slow
         
         # Schedule GUI update on main thread
-        self.after(0, self._update_display)
+        call_in_ui(self._update_display)
     
     def _update_display(self) -> None:
         """Update all displayed values (called on main thread)."""
@@ -418,14 +408,9 @@ class RealTimeMetricsDisplay(ttk.Frame):
         
         # Update label
         if metric_key in self.value_labels:
-            self._set(self.value_labels[metric_key], "text", display_text)
+            self._set(self.value_labels[metric_key], "setText", display_text)
 
         # Update progress bar (if enabled); whole percents, finer is invisible
         if metric_key in self.progress_bars and isinstance(value, (int, float)) and value is not None:
             progress_value = round(min(100, max(0, (value / metric_def.bar_max) * 100)))
-            self._set(self.progress_bars[metric_key], "value", progress_value)
-    
-    def pack(self, **kwargs):
-        """Override pack to also pack the frame."""
-        super().pack(**kwargs)
-        return self
+            self._set(self.progress_bars[metric_key], "setValue", progress_value)

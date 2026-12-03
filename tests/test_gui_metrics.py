@@ -2,27 +2,24 @@
 
 from __future__ import annotations
 
-import tkinter as tk
-
 import pytest
 
+from src.analysis.bpm_detectors import BPMEstimate
 from src.analysis.tiers.features import FastFeatures, MediumFeatures
 
 
 @pytest.fixture
-def display():
-    try:
-        root = tk.Tk()
-    except tk.TclError as exc:
-        pytest.skip(f"no display ({exc})")
-    root.withdraw()
+def display(qapp):
     from src.gui.metrics_display import RealTimeMetricsDisplay
 
-    widget = RealTimeMetricsDisplay(root)
-    widget.pack()
-    root.update()
+    widget = RealTimeMetricsDisplay()
+    widget.resize(900, 500)
+    widget.show()
+    qapp.processEvents()
     yield widget
-    root.destroy()
+    widget.close()
+    widget.deleteLater()
+    qapp.processEvents()
 
 
 def _features(raw: float, bass: float) -> tuple[FastFeatures, MediumFeatures]:
@@ -33,32 +30,52 @@ def _features(raw: float, bass: float) -> tuple[FastFeatures, MediumFeatures]:
     return fast, medium
 
 
-def test_only_visible_tab_updates_and_switching_tabs_refreshes(display) -> None:
+def test_only_visible_tab_updates_and_switching_tabs_refreshes(display, qapp) -> None:
     fast, medium = _features(raw=0.5, bass=0.25)
     display.update_features(fast, medium, None)
-    display.update()  # runs the scheduled refresh
-    assert display.value_labels["fast_raw_energy"].cget("text") == "0.500"
-    assert display.value_labels["medium_bass"].cget("text") != "0.250"  # hidden tab untouched
+    qapp.processEvents()  # runs the scheduled refresh
+    assert display.value_labels["fast_raw_energy"].text() == "0.500"
+    assert display.progress_bars["fast_raw_energy"].value() == 50
+    assert display.value_labels["medium_bass"].text() != "0.250"  # hidden tab untouched
 
-    display.notebook.select(display.tabs["medium"])
-    display.update()
-    assert display.value_labels["medium_bass"].cget("text") == "0.250"
+    display.notebook.setCurrentWidget(display.tabs["medium"])
+    qapp.processEvents()
+    assert display.value_labels["medium_bass"].text() == "0.250"
 
 
-def test_unchanged_values_do_not_touch_widgets(display) -> None:
+def test_unchanged_values_do_not_touch_widgets(display, qapp) -> None:
     fast, medium = _features(raw=0.5, bass=0.25)
     display.update_features(fast, medium, None)
-    display.update()
+    qapp.processEvents()
 
-    calls: list[dict] = []
+    calls: list[str] = []
     label = display.value_labels["fast_raw_energy"]
-    original = label.config
-    label.config = lambda **kw: (calls.append(kw), original(**kw))  # type: ignore[method-assign]
+    original = label.setText
+    label.setText = lambda text: (calls.append(text), original(text))  # type: ignore[method-assign]
     display.update_features(fast, medium, None)
-    display.update()
+    qapp.processEvents()
     assert calls == []
 
     fast.raw_energy = 0.75
     display.update_features(fast, medium, None)
-    display.update()
-    assert calls == [{"text": "0.750"}]
+    qapp.processEvents()
+    assert calls == ["0.750"]
+
+
+def test_bpm_tab_rows_and_consensus_not_truncated(display, qapp) -> None:
+    estimates = {
+        "dynamic_kick_band": BPMEstimate(method="dynamic_kick_band", bpm=128.0, confidence=0.8),
+        "comb_filter_bank": BPMEstimate(method="comb_filter_bank", bpm=128.4, confidence=0.6),
+    }
+    display.update_bpm_estimates(estimates)
+    qapp.processEvents()
+    assert display.bpm_value_labels == {}  # rows are only built while the tab is visible
+
+    display.notebook.setCurrentWidget(display.tabs["bpm"])
+    qapp.processEvents()
+    assert set(display.bpm_value_labels) == set(estimates)
+    assert display.bpm_value_labels["dynamic_kick_band"].text() == " 128.0 BPM  (conf 0.80)"
+    assert display.bpm_conf_bars["dynamic_kick_band"].value() == 80
+    consensus = display.bpm_consensus_label
+    assert consensus.text().endswith(")") and "conf" in consensus.text()
+    assert consensus.width() >= consensus.fontMetrics().horizontalAdvance(consensus.text())

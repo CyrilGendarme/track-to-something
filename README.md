@@ -7,6 +7,21 @@ sources, lighting controllers, scripts) over HTTP and WebSocket.
 
 ## Quick start
 
+### Clone with the UI kit submodule
+
+The GUI is built with PyQt6 and the shared `qt_ui_kit` (dark theme and widgets), which lives in the
+`tkinter-ui-kit` submodule (`libs/tkinter-ui-kit`):
+
+    git clone --recurse-submodules <this repo>
+    # or, in an existing clone:
+    git submodule update --init
+
+Then install dependencies with `pip install -r requirements.txt` (installs PyQt6 and the kit in editable mode,
+like `pip install -e "./libs/tkinter-ui-kit[qt]"`). Without the install, the GUI still finds the kit in
+`libs/tkinter-ui-kit` through a `sys.path` fallback.
+
+### Run
+
 ```bash
 pip install -r requirements.txt
 python -m src.gui.main_gui
@@ -82,7 +97,7 @@ Any iterable of `src.sources.AudioChunk` works as a source; see
   the GUI warms up at launch: librosa takes several seconds to load in a
   fresh process, so it gets its own pool.
 - **FeatureCache** (`src/engine/pipeline.py`) is the only thing consumers
-  read. Tk widgets are updated only from the Tk thread.
+  read. Qt widgets are updated only from the GUI thread.
 
 ## Outputs
 
@@ -155,7 +170,7 @@ src/
   analysis/    BPM detectors, key detection, dynamics, feature dataclasses
   sources/     sounddevice input/loopback sources, track file source
   api/         local HTTP + WebSocket server
-  gui/         Tkinter application
+  gui/         PyQt6 application (qt_ui_kit)
 tests/         pytest suite (synthetic audio helpers in tests/synthetic.py)
 ```
 

@@ -8,6 +8,15 @@ The GUI runs with the lowest-latency profile by default, so this sets
 import logging as _logging
 import os as _os
 import sys as _sys
+from pathlib import Path as _Path
+
+# Shared PyQt6 UI kit (qt_ui_kit) lives in the libs/tkinter-ui-kit git submodule. Make it
+# importable even when it was not pip-installed (pip install -e "libs/tkinter-ui-kit[qt]"). Done
+# here so every way of starting the GUI (python -m src.gui.main_gui, scripts,
+# tests) is covered.
+_UI_KIT_DIR = _Path(__file__).resolve().parents[2] / "libs" / "tkinter-ui-kit"
+if _UI_KIT_DIR.is_dir() and str(_UI_KIT_DIR) not in _sys.path:
+    _sys.path.insert(0, str(_UI_KIT_DIR))
 
 GUI_DEFAULT_LATENCY_PROFILE = "crazy_ultra_amazing_waw"
 

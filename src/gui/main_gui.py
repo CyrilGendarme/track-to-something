@@ -2,19 +2,30 @@
 
 from __future__ import annotations
 
-import tkinter as tk
-from tkinter import ttk
 import logging
-import math
 import queue
+import sys
 from threading import Thread
 from typing import Optional, Callable
+
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QGroupBox,
+    QLabel,
+    QMainWindow,
+    QPushButton,
+    QWidget,
+)
 
 from src.config import AUDIO_BLOCK_SIZE, GUI_REFRESH_MS, HIGH_RES_TIMER, JOBS_USE_PROCESSES, API_HOST, API_PORT
 from src.engine import AudioPipeline, FeatureCache, prewarm_job_processes
 from src.engine.priority import enable_high_resolution_timer
 from src.sources import AudioInputSource, ApplicationAudioSource, AudioChunk, SystemLoopbackSource
-from src.gui.theme import apply_theme, BG, BG_PANEL, BG_CARD, FG, FG_DIM, ACCENT, ACCENT2, FONT_UI, FONT_BOLD, FONT_TITLE
+from qt_ui_kit import HeaderLabel, LogRangeSelector, apply_theme, hbox, set_role, title_label, vbox
+from qt_ui_kit.theme import SPACE_SM, SPACE_XS
 from src.gui.audio_devices import get_available_audio_devices, get_loopback_devices, get_running_applications, AudioDevice
 from src.gui.analysis_logger import AnalysisLogger
 from src.gui.metrics_display import RealTimeMetricsDisplay
@@ -31,7 +42,12 @@ PERF_REFRESH_TICKS = max(1, round(500 / GUI_REFRESH_MS))
 QUIET_DBFS = -45.0
 
 
-class FrequencyRangeSelector(ttk.Frame):
+def _char_width(widget: QWidget, chars: int) -> int:
+    """Pixel width of ``chars`` average characters in the widget's font (Tk ``width=``)."""
+    return widget.fontMetrics().averageCharWidth() * chars
+
+
+class FrequencyRangeSelector(LogRangeSelector):
     """Custom band picker: two log-scale sliders and an on/off switch.
 
     Calls ``on_change((low_hz, high_hz))`` when the band changes, or
@@ -44,197 +60,140 @@ class FrequencyRangeSelector(ttk.Frame):
 
     def __init__(
         self,
-        parent: tk.Widget,
         on_change: Callable[[tuple[float, float] | None], None] | None = None,
-        **kwargs,
+        parent: QWidget | None = None,
     ):
         """Initialize the frequency range selector.
 
         Args:
-            parent: Parent tkinter widget
             on_change: Callback with the new band, or None when disabled
-            **kwargs: Additional frame arguments
+            parent: Parent widget
         """
-        super().__init__(parent, **kwargs)
-        self.on_change = on_change
-
-        self.enabled_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
-            self, text="Track this band (Custom Band meter)", variable=self.enabled_var, command=self._notify
-        ).pack(anchor=tk.W, padx=5, pady=(0, 3))
-
-        # Defaults: the kick range, a common first choice
-        self.min_var = tk.DoubleVar(value=self._to_pos(40.0))
-        self.max_var = tk.DoubleVar(value=self._to_pos(120.0))
-        self.min_label = self._slider_row("Min:", self.min_var, self._on_min_change)
-        self.max_label = self._slider_row("Max:", self.max_var, self._on_max_change)
-        self._refresh_labels()
-
-    def _slider_row(self, text: str, var: tk.DoubleVar, command: Callable[[str], None]) -> ttk.Label:
-        row = ttk.Frame(self)
-        row.pack(fill=tk.X, padx=10, pady=3)
-        ttk.Label(row, text=text, width=6, font=FONT_UI).pack(side=tk.LEFT)
-        ttk.Scale(row, from_=0.0, to=1.0, variable=var, orient=tk.HORIZONTAL, command=command).pack(
-            side=tk.LEFT, fill=tk.X, expand=True, padx=5
+        super().__init__(
+            self.MIN_HZ,
+            self.MAX_HZ,
+            min_ratio=self.MIN_RATIO,
+            label="Track this band (Custom Band meter)",
+            format_value=_format_hz,
+            enabled=False,
+            parent=parent,
         )
-        label = ttk.Label(row, width=9, font=FONT_UI)
-        label.pack(side=tk.LEFT)
-        return label
-
-    # Slider position (0-1) <-> frequency, logarithmic like the ear
-    @classmethod
-    def _to_hz(cls, pos: float) -> float:
-        return cls.MIN_HZ * (cls.MAX_HZ / cls.MIN_HZ) ** pos
-
-    @classmethod
-    def _to_pos(cls, hz: float) -> float:
-        return math.log(hz / cls.MIN_HZ) / math.log(cls.MAX_HZ / cls.MIN_HZ)
-
-    def _on_min_change(self, _value: str) -> None:
-        low, high = self.get_range()
-        if low * self.MIN_RATIO > high:
-            self.min_var.set(self._to_pos(high / self.MIN_RATIO))
-        self._changed()
-
-    def _on_max_change(self, _value: str) -> None:
-        low, high = self.get_range()
-        if low * self.MIN_RATIO > high:
-            self.max_var.set(self._to_pos(min(low * self.MIN_RATIO, self.MAX_HZ)))
-        self._changed()
-
-    def _changed(self) -> None:
-        self._refresh_labels()
-        if self.enabled_var.get():
-            self._notify()
-
-    def _refresh_labels(self) -> None:
-        low, high = self.get_range()
-        self.min_label.config(text=_format_hz(low))
-        self.max_label.config(text=_format_hz(high))
-
-    def _notify(self) -> None:
-        if self.on_change:
-            self.on_change(self.get_band())
-
-    def get_range(self) -> tuple[float, float]:
-        """The slider positions as (min_hz, max_hz), whether enabled or not."""
-        return (self._to_hz(self.min_var.get()), self._to_hz(self.max_var.get()))
+        # Defaults: the kick range, a common first choice (set before the
+        # callback is attached, and while disabled, so nothing is notified)
+        self.set_range(40.0, 120.0)
+        self.on_change = on_change
 
     def get_band(self) -> tuple[float, float] | None:
         """The selected band, or None when the custom band is switched off."""
-        return self.get_range() if self.enabled_var.get() else None
+        return self.get_range()
 
 
 def _format_hz(hz: float) -> str:
     return f"{hz / 1000:.1f} kHz" if hz >= 1000 else f"{hz:.0f} Hz"
 
 
-class AudioInputSelector(ttk.Frame):
+class AudioInputSelector(QWidget):
     """Widget for selecting an audio input device."""
-    
-    def __init__(self, parent: tk.Widget, on_selection_change: Callable[[AudioDevice], None] | None = None, **kwargs):
+
+    def __init__(
+        self,
+        on_selection_change: Callable[[AudioDevice], None] | None = None,
+        parent: QWidget | None = None,
+    ):
         """Initialize the audio input selector.
-        
+
         Args:
-            parent: Parent tkinter widget
             on_selection_change: Callback when selection changes
-            **kwargs: Additional frame arguments
+            parent: Parent widget
         """
-        super().__init__(parent, **kwargs)
+        super().__init__(parent)
         self.on_selection_change = on_selection_change
         self.selected_device: Optional[AudioDevice] = None
-        
+
         # Title
-        title_label = ttk.Label(self, text="Audio Input", font=FONT_BOLD)
-        title_label.pack(anchor=tk.W, padx=5, pady=(5, 0))
-        
-        # Device dropdown frame
-        dropdown_frame = ttk.Frame(self)
-        dropdown_frame.pack(fill=tk.X, padx=10, pady=5)
-        
-        # Label
-        ttk.Label(dropdown_frame, text="Device:", font=FONT_UI).pack(side=tk.LEFT, padx=(0, 5))
-        
+        title = HeaderLabel("Audio Input")
+
         # Combo box - lists audio devices AND running applications' audio sessions
         self.devices = self._load_devices()
         self.device_names = [str(d) for d in self.devices]
-        
-        self.combo = ttk.Combobox(
-            dropdown_frame,
-            values=self.device_names,
-            state="readonly",
-            width=50,
-            font=FONT_UI,
-        )
-        self.combo.pack(side=tk.LEFT, fill=tk.X, expand=True)
-        self.combo.bind("<<ComboboxSelected>>", self._on_selection)
-        
+
+        self.combo = QComboBox()
+        self.combo.addItems(self.device_names)
+        # Long device names must not widen the whole left panel
+        self.combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.combo.setMinimumContentsLength(20)
+        # activated = user selection only, like <<ComboboxSelected>>
+        self.combo.activated.connect(self._on_selection)
+
         # Set default selection
         if self.devices:
-            self.combo.current(0)
+            self.combo.setCurrentIndex(0)
             self.selected_device = self.devices[0]
-        
+
         # Refresh button
-        refresh_btn = ttk.Button(dropdown_frame, text="🔄 Refresh", command=self._refresh_devices, width=12)
-        refresh_btn.pack(side=tk.LEFT, padx=(5, 0))
-        
-        # Device info frame
-        info_frame = ttk.LabelFrame(self, text="Device Info", padding=10)
-        info_frame.pack(fill=tk.X, padx=10, pady=5)
-        
+        refresh_btn = QPushButton("🔄 Refresh")
+        refresh_btn.setMinimumWidth(_char_width(refresh_btn, 12))
+        refresh_btn.clicked.connect(lambda: self._refresh_devices())
+        self.refresh_button = refresh_btn
+
+        # Device info group
+        info_frame = QGroupBox("Device Info")
         self.info_labels = {
-            "channels": ttk.Label(info_frame, text="Channels: -", font=FONT_UI),
-            "sample_rate": ttk.Label(info_frame, text="Sample Rate: -", font=FONT_UI),
-            "type": ttk.Label(info_frame, text="Type: -", font=FONT_UI),
+            "channels": QLabel("Channels: -"),
+            "sample_rate": QLabel("Sample Rate: -"),
+            "type": QLabel("Type: -"),
         }
-        
-        for label in self.info_labels.values():
-            label.pack(anchor=tk.W, pady=2)
-        
+        vbox(*self.info_labels.values(), spacing=SPACE_XS, parent=info_frame)
+
+        dropdown_row = hbox(QLabel("Device:"), self.combo, refresh_btn)
+        dropdown_row.setStretch(1, 1)
+        vbox(title, dropdown_row, info_frame, parent=self)
+
         # Update info for selected device
         self._update_device_info()
-    
+
     def _load_devices(self) -> list[AudioDevice]:
         """List input devices, output loopbacks, then running applications."""
         return get_available_audio_devices() + get_loopback_devices() + get_running_applications()
-    
-    def _on_selection(self, event) -> None:
+
+    def _on_selection(self, index: int | None = None) -> None:
         """Handle device selection change."""
-        index = self.combo.current()
+        index = self.combo.currentIndex()
         if 0 <= index < len(self.devices):
             self.selected_device = self.devices[index]
             self._update_device_info()
             if self.on_selection_change:
                 self.on_selection_change(self.selected_device)
-    
+
     def _update_device_info(self) -> None:
         """Update device info labels."""
         if self.selected_device:
-            self.info_labels["channels"].config(text=f"Channels: {self.selected_device.channels}")
-            self.info_labels["sample_rate"].config(text=f"Sample Rate: {self.selected_device.sample_rate} Hz")
-            self.info_labels["type"].config(text=f"Type: {self.selected_device.device_type.upper()}")
-    
+            self.info_labels["channels"].setText(f"Channels: {self.selected_device.channels}")
+            self.info_labels["sample_rate"].setText(f"Sample Rate: {self.selected_device.sample_rate} Hz")
+            self.info_labels["type"].setText(f"Type: {self.selected_device.device_type.upper()}")
+
     def _refresh_devices(self) -> None:
         """Refresh the device list (audio devices + running applications)."""
         self.devices = self._load_devices()
         self.device_names = [str(d) for d in self.devices]
-        self.combo.config(values=self.device_names)
-        
+        self.combo.clear()
+        self.combo.addItems(self.device_names)
+
         if self.devices:
-            self.combo.current(0)
+            self.combo.setCurrentIndex(0)
             self.selected_device = self.devices[0]
             self._update_device_info()
-    
+
     def get_selected_device(self) -> Optional[AudioDevice]:
         """Get the currently selected device.
-        
+
         Returns:
             Selected AudioDevice or None
         """
         return self.selected_device
 
 
-class AnalysisControlPanel(ttk.Frame):
+class AnalysisControlPanel(QWidget):
     """Control panel for analysis settings and pipeline control."""
 
     PERF_ROWS = {
@@ -247,91 +206,75 @@ class AnalysisControlPanel(ttk.Frame):
         "overflows": "Driver overflows",
         "jobs": "Jobs",
     }
-    
-    def __init__(self, parent: tk.Widget, on_start: Callable | None = None, on_stop: Callable | None = None, **kwargs):
+
+    def __init__(
+        self,
+        on_start: Callable | None = None,
+        on_stop: Callable | None = None,
+        parent: QWidget | None = None,
+    ):
         """Initialize the control panel.
-        
+
         Args:
-            parent: Parent tkinter widget
             on_start: Callback when Start is clicked
             on_stop: Callback when Stop is clicked
-            **kwargs: Additional frame arguments
+            parent: Parent widget
         """
-        super().__init__(parent, **kwargs)
+        super().__init__(parent)
         self.on_start = on_start
         self.on_stop = on_stop
         self.pipeline_running = False
-        
-        # Title
-        title_label = ttk.Label(self, text="Analysis Control", font=FONT_BOLD)
-        title_label.pack(anchor=tk.W, padx=5, pady=(5, 0))
-        
-        # Button frame
-        button_frame = ttk.Frame(self)
-        button_frame.pack(fill=tk.X, padx=10, pady=10)
-        
-        # Status indicator
-        self.status_var = tk.StringVar(value="● Idle")
-        self.status_label = ttk.Label(
-            button_frame,
-            textvariable=self.status_var,
-            font=FONT_UI,
-            foreground="#3ddc97",
-        )
-        self.status_label.pack(side=tk.LEFT, padx=(0, 10))
-        
-        # Start button
-        self.start_button = ttk.Button(
-            button_frame,
-            text="▶ Start Analysis",
-            command=self._on_start_click,
-            width=20,
-        )
-        self.start_button.pack(side=tk.LEFT, padx=5)
-        
-        # Stop button
-        self.stop_button = ttk.Button(
-            button_frame,
-            text="⏹ Stop Analysis",
-            command=self._on_stop_click,
-            width=20,
-            state=tk.DISABLED,
-        )
-        self.stop_button.pack(side=tk.LEFT, padx=5)
-        
-        # Performance info frame (filled from AudioPipeline.stats())
-        perf_frame = ttk.LabelFrame(self, text="Performance", padding=10)
-        perf_frame.pack(fill=tk.X, padx=10, pady=5)
 
-        self.perf_labels = {
-            key: ttk.Label(perf_frame, text=f"{title}: -", font=FONT_UI)
-            for key, title in self.PERF_ROWS.items()
-        }
+        # Title
+        title = HeaderLabel("Analysis Control")
+
+        # Status indicator
+        self.status_label = QLabel("● Idle")
+        set_role(self.status_label, "success")
+
+        # Start button
+        self.start_button = QPushButton("▶ Start Analysis")
+        self.start_button.setMinimumWidth(_char_width(self.start_button, 20))
+        self.start_button.clicked.connect(lambda: self._on_start_click())
+
+        # Stop button
+        self.stop_button = QPushButton("⏹ Stop Analysis")
+        self.stop_button.setMinimumWidth(_char_width(self.stop_button, 20))
+        self.stop_button.clicked.connect(lambda: self._on_stop_click())
+        self.stop_button.setEnabled(False)
+
+        # Performance info group (filled from AudioPipeline.stats())
+        perf_frame = QGroupBox("Performance")
+        self.perf_labels = {key: QLabel(f"{title_text}: -") for key, title_text in self.PERF_ROWS.items()}
         for label in self.perf_labels.values():
-            label.pack(anchor=tk.W, pady=1)
+            label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        vbox(*self.perf_labels.values(), spacing=2, parent=perf_frame)
+
+        buttons = hbox(self.status_label, SPACE_SM, self.start_button, self.stop_button, None)
+        vbox(title, buttons, perf_frame, parent=self)
 
     def _on_start_click(self) -> None:
         """Handle Start button click."""
         self.pipeline_running = True
-        self.status_var.set("● Running")
-        self.status_label.config(foreground="#3ddc97")
-        self.start_button.config(state=tk.DISABLED)
-        self.stop_button.config(state=tk.NORMAL)
-        
+        self.status_label.setText("● Running")
+        set_role(self.status_label, "success")
+        self.start_button.setEnabled(False)
+        self.stop_button.setEnabled(True)
+
         if self.on_start:
             self.on_start()
-    
+
     def _on_stop_click(self) -> None:
         """Handle Stop button click."""
         self.pipeline_running = False
-        self.status_var.set("● Idle")
-        self.status_label.config(foreground="#f0a500")
-        self.start_button.config(state=tk.NORMAL)
-        self.stop_button.config(state=tk.DISABLED)
-        
+        self.status_label.setText("● Idle")
+        set_role(self.status_label, "warning")
+        self.start_button.setEnabled(True)
+        self.stop_button.setEnabled(False)
+
         if self.on_stop:
             self.on_stop()
-    
+
     def update_performance(self, stats: dict) -> None:
         """Show a snapshot from :meth:`AudioPipeline.stats`."""
         load = stats["load"]
@@ -360,11 +303,13 @@ class AnalysisControlPanel(ttk.Frame):
             "jobs": jobs or "waiting for audio",
         }
         for key, text in rows.items():
-            self.perf_labels[key].config(text=f"{self.PERF_ROWS[key]}: {text}")
-        self.perf_labels["input"].config(foreground="#e05555" if input_note else FG)
+            self.perf_labels[key].setText(f"{self.PERF_ROWS[key]}: {text}")
+        input_role = "danger" if input_note else None
+        if self.perf_labels["input"].property("role") != input_role:
+            set_role(self.perf_labels["input"], input_role)
 
 
-class LocalApiPanel(ttk.Frame):
+class LocalApiPanel(QWidget):
     """Toggle for the local HTTP/WebSocket API - independent of analysis start/stop.
 
     Other local apps can read the same analysis data the GUI displays,
@@ -373,174 +318,153 @@ class LocalApiPanel(ttk.Frame):
 
     def __init__(
         self,
-        parent: tk.Widget,
         on_toggle: Callable[[bool], str | None] | None = None,
         host: str = API_HOST,
         port: int = API_PORT,
-        **kwargs,
+        parent: QWidget | None = None,
     ):
         """Initialize the local API panel.
 
         Args:
-            parent: Parent tkinter widget
             on_toggle: Callback(enabled) -> error message, or None on success
             host: API host to display
             port: API port to display
+            parent: Parent widget
         """
-        super().__init__(parent, **kwargs)
+        super().__init__(parent)
         self.on_toggle = on_toggle
         self.host = host
         self.port = port
 
-        title_label = ttk.Label(self, text="Local API", font=FONT_BOLD)
-        title_label.pack(anchor=tk.W, padx=5, pady=(5, 0))
+        title = HeaderLabel("Local API")
 
-        row = ttk.Frame(self)
-        row.pack(fill=tk.X, padx=10, pady=5)
+        self.checkbox = QCheckBox("Enable Local API")
+        self.checkbox.toggled.connect(lambda _checked: self._on_toggle())
 
-        self.enabled_var = tk.BooleanVar(value=False)
-        self.checkbox = ttk.Checkbutton(
-            row, text="Enable Local API", variable=self.enabled_var, command=self._on_toggle
-        )
-        self.checkbox.pack(side=tk.LEFT, padx=(0, 10))
+        self.status_label = QLabel("Disabled")
+        set_role(self.status_label, "dim")
 
-        self.status_label = ttk.Label(row, text="Disabled", font=FONT_UI, foreground=FG_DIM)
-        self.status_label.pack(side=tk.LEFT)
+        self.url_label = QLabel(f"http://{host}:{port}  (GET /features, /features/bpm, WS /ws)")
+        set_role(self.url_label, "dim")
+        self.url_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
 
-        url_label = ttk.Label(
-            self,
-            text=f"http://{host}:{port}  (GET /features, /features/bpm, WS /ws)",
-            font=FONT_UI,
-            foreground=FG_DIM,
-        )
-        url_label.pack(anchor=tk.W, padx=10, pady=(0, 5))
+        vbox(title, hbox(self.checkbox, SPACE_SM, self.status_label, None), self.url_label, parent=self)
 
     def _on_toggle(self) -> None:
-        enabled = self.enabled_var.get()
+        enabled = self.checkbox.isChecked()
         error = self.on_toggle(enabled) if self.on_toggle else None
         if error:
-            self.enabled_var.set(not enabled)
-            self.status_label.config(text=f"Error: {error}", foreground="#e05555")
+            # Revert the tick without calling back (like setting the Tk variable)
+            self.checkbox.blockSignals(True)
+            self.checkbox.setChecked(not enabled)
+            self.checkbox.blockSignals(False)
+            self.status_label.setText(f"Error: {error}")
+            set_role(self.status_label, "danger")
             return
         if enabled:
-            self.status_label.config(text=f"Running on {self.host}:{self.port}", foreground=ACCENT)
+            self.status_label.setText(f"Running on {self.host}:{self.port}")
+            set_role(self.status_label, "success")
         else:
-            self.status_label.config(text="Disabled", foreground=FG_DIM)
+            self.status_label.setText("Disabled")
+            set_role(self.status_label, "dim")
 
 
-
-class AudioAnalysisGUI(tk.Tk):
+class AudioAnalysisGUI(QMainWindow):
     """Main GUI application for audio analysis."""
-    
+
     def __init__(self):
-        """Initialize the main GUI window."""
+        """Initialize the main GUI window (create the QApplication and apply_theme first)."""
         super().__init__()
-        
-        self.title("Audio Analysis Monitor - MoshPro")
-        self.geometry("1400x900")
-        self.minsize(1000, 700)
-        
-        # Apply theme
-        apply_theme(self)
-        
-        # Configure grid
-        self.grid_rowconfigure(0, weight=1)
-        self.grid_columnconfigure(0, weight=1)
-        
-        # Main container
-        main_frame = ttk.Frame(self)
-        main_frame.grid(row=0, column=0, sticky="nsew", padx=5, pady=5)
-        main_frame.grid_rowconfigure(1, weight=1)
-        main_frame.grid_columnconfigure(0, weight=1)
-        
-        # Title
-        title_label = ttk.Label(
-            main_frame,
-            text="🎵 Real-Time Audio Analysis Pipeline",
-            font=FONT_TITLE,
-        )
-        title_label.grid(row=0, column=0, columnspan=2, sticky=tk.W, pady=(0, 10))
-        
+
+        self.setWindowTitle("Audio Analysis Monitor - MoshPro")
+        self.resize(1400, 900)
+        self.setMinimumSize(1000, 700)
+
         # Left panel (controls)
-        left_panel = ttk.Frame(main_frame)
-        left_panel.grid(row=1, column=0, sticky="nsew", padx=(0, 5))
-        left_panel.grid_rowconfigure(3, weight=1)
-        
         # Audio input selector
-        self.audio_selector = AudioInputSelector(
-            left_panel,
-            on_selection_change=self._on_audio_device_change,
-        )
-        self.audio_selector.pack(fill=tk.X, padx=0, pady=(0, 10))
-        
+        self.audio_selector = AudioInputSelector(on_selection_change=self._on_audio_device_change)
+
         # Frequency range selector
-        freq_frame = ttk.LabelFrame(left_panel, text="Custom Frequency Range", padding=10)
-        freq_frame.pack(fill=tk.X, padx=0, pady=(0, 10))
-        
-        self.freq_range_selector = FrequencyRangeSelector(freq_frame, on_change=self._on_custom_band_change)
-        self.freq_range_selector.pack(fill=tk.X)
-        
+        freq_frame = QGroupBox("Custom Frequency Range")
+        self.freq_range_selector = FrequencyRangeSelector(on_change=self._on_custom_band_change)
+        vbox(self.freq_range_selector, parent=freq_frame)
+
         # Control panel
         self.control_panel = AnalysisControlPanel(
-            left_panel,
             on_start=self._on_start_analysis,
             on_stop=self._on_stop_analysis,
         )
-        self.control_panel.pack(fill=tk.X, padx=0)
-        
+
         # Local API toggle (independent of analysis start/stop)
-        self.api_panel = LocalApiPanel(left_panel, on_toggle=self._on_toggle_api)
-        self.api_panel.pack(fill=tk.X, padx=0, pady=(10, 0))
-        
+        self.api_panel = LocalApiPanel(on_toggle=self._on_toggle_api)
+
+        left_panel = QWidget()
+        vbox(self.audio_selector, freq_frame, self.control_panel, self.api_panel, None,
+             spacing=SPACE_SM + 2, parent=left_panel)
+
         # Right panel (analysis results)
-        right_panel = ttk.Frame(main_frame)
-        right_panel.grid(row=1, column=1, sticky="nsew")
-        right_panel.grid_rowconfigure(0, weight=1)
-        right_panel.grid_rowconfigure(1, weight=2)
-        right_panel.grid_columnconfigure(0, weight=1)
-        
         # Metrics display (real-time metrics)
-        self.metrics_display = RealTimeMetricsDisplay(right_panel)
-        self.metrics_display.grid(row=0, column=0, sticky="nsew", padx=0, pady=(0, 5))
-        
+        self.metrics_display = RealTimeMetricsDisplay()
+
         # Analysis logger (latency log)
-        self.analysis_logger = AnalysisLogger(right_panel)
-        self.analysis_logger.grid(row=1, column=0, sticky="nsew", padx=0, pady=0)
-        
+        self.analysis_logger = AnalysisLogger()
+
+        right_panel = QWidget()
+        right_layout = vbox(self.metrics_display, self.analysis_logger, spacing=SPACE_XS, parent=right_panel)
+        right_layout.setStretch(0, 1)
+        right_layout.setStretch(1, 2)
+
+        # Main container: title over the two panels
+        panels = hbox(left_panel, right_panel, spacing=SPACE_SM)
+        panels.setStretch(0, 3)
+        panels.setStretch(1, 5)
+        main_frame = QWidget()
+        main_layout = vbox(title_label("🎵 Real-Time Audio Analysis Pipeline"), panels,
+                           spacing=SPACE_SM + 2, margins=SPACE_SM, parent=main_frame)
+        main_layout.setStretch(1, 1)
+        self.setCentralWidget(main_frame)
+
         # Pipeline state
         self.pipeline: Optional[AudioPipeline] = None
         self.pipeline_thread: Optional[Thread] = None
         self.selected_device: Optional[AudioDevice] = None
-        
+
         # Start the BPM/key worker processes now: their first-time startup
         # (librosa import) then overlaps with the user picking a device.
         if JOBS_USE_PROCESSES:
             prewarm_job_processes()
-        # Tk's after() can't fire faster than ~16 ms without it
+        # Windows timers can't fire faster than ~16 ms without it
         if HIGH_RES_TIMER:
             enable_high_resolution_timer()
-        
+
         # Persistent feature cache: outlives individual pipeline start/stop
         # cycles so the local API can keep serving the latest data regardless
         # of whether analysis is currently running.
         self.feature_cache = FeatureCache()
         self.api_server = AnalysisAPIServer(self.feature_cache)
-        
+
         # Feature tracking
         self.last_fast_features: Optional[FastFeatures] = None
         self.last_medium_features: Optional[MediumFeatures] = None
         self.last_slow_features: Optional[SlowFeatures] = None
         self.last_bpm_estimates: dict = {}
-        
-        # Work posted by pipeline threads, run on the Tk thread by the
-        # periodic update loop (Tk widgets must only be touched from here)
+
+        # Work posted by pipeline threads, run on the GUI thread by the
+        # periodic update loop (Qt widgets must only be touched from there)
         self._ui_queue: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
         self.event_count = 0
         self._perf_tick = 0
-        
+
+        # Periodic refresh: single-shot timer re-armed after each update, so
+        # the period is GUI_REFRESH_MS after the work like Tk's after() loop
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setSingleShot(True)
+        self._refresh_timer.setTimerType(Qt.TimerType.PreciseTimer)
+        self._refresh_timer.timeout.connect(self._update_metrics_display)
+
         # Start periodic metrics update
         self._update_metrics_display()
-    
+
     def _on_toggle_api(self, enabled: bool) -> Optional[str]:
         """Start or stop the local API server.
         
@@ -649,7 +573,7 @@ class AudioAnalysisGUI(tk.Tk):
         except Exception as e:
             logger.error(f"Pipeline error: {e}")
         finally:
-            # Reset the controls on the Tk thread, unless the user already
+            # Reset the controls on the GUI thread, unless the user already
             # stopped (or restarted) analysis
             def on_ended() -> None:
                 if self.pipeline is pipeline:
@@ -698,10 +622,10 @@ class AudioAnalysisGUI(tk.Tk):
         self.metrics_display.update_bpm_estimates(self.last_bpm_estimates)
         
         # Schedule next update (MOSHPRO_GUI_REFRESH_MS, from the latency profile)
-        self.after(GUI_REFRESH_MS, self._update_metrics_display)
+        self._refresh_timer.start(GUI_REFRESH_MS)
     
     def _drain_ui_queue(self) -> None:
-        """Run work posted by pipeline threads (on the Tk thread)."""
+        """Run work posted by pipeline threads (on the GUI thread)."""
         while True:
             try:
                 task = self._ui_queue.get_nowait()
@@ -727,8 +651,11 @@ class AudioAnalysisGUI(tk.Tk):
 
 def launch_gui() -> None:
     """Launch the audio analysis GUI application."""
-    app = AudioAnalysisGUI()
-    app.mainloop()
+    app = QApplication.instance() or QApplication(sys.argv)
+    apply_theme(app)
+    window = AudioAnalysisGUI()
+    window.show()
+    app.exec()
 
 
 if __name__ == "__main__":

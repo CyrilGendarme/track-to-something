@@ -15,6 +15,8 @@ sqlcipher3           # DBAPI2 driver pulled in by pyrekordbox; imported directly
 rapidfuzz
 pycaw; sys_platform == 'win32'   # Enumerate running apps' Windows audio sessions for the "Audio Input" dropdown
 aiohttp
+PyQt6>=6.6
+-e ./libs/tkinter-ui-kit[qt]   # shared PyQt6 UI kit qt_ui_kit (git submodule)
 
 # Optional extra BPM detectors (src/analysis/bpm_detectors.py auto-detects
 # availability and gracefully skips these if not installed):
