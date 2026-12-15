@@ -45,33 +45,49 @@ export class ComplexFFT {
   transform(re: Float64Array, im: Float64Array, inverse = false): void {
     const n = this.size;
     const rev = this.rev;
+    const cosT = this.cos;
+    const sinT = this.sin;
     for (let i = 0; i < n; i++) {
       const j = rev[i];
       if (j > i) {
-        let t = re[i];
+        const tr = re[i];
         re[i] = re[j];
-        re[j] = t;
-        t = im[i];
+        re[j] = tr;
+        const ti = im[i];
         im[i] = im[j];
-        im[j] = t;
+        im[j] = ti;
       }
     }
     const sign = inverse ? -1 : 1;
-    for (let len = 2; len <= n; len <<= 1) {
+    // First stage (len 2) has trivial twiddles.
+    for (let i = 0; i < n; i += 2) {
+      const ar = re[i];
+      const ai = im[i];
+      const br = re[i + 1];
+      const bi = im[i + 1];
+      re[i] = ar + br;
+      im[i] = ai + bi;
+      re[i + 1] = ar - br;
+      im[i + 1] = ai - bi;
+    }
+    for (let len = 4; len <= n; len <<= 1) {
       const half = len >> 1;
       const step = n / len;
-      for (let i = 0; i < n; i += len) {
-        for (let k = 0; k < half; k++) {
-          const wr = this.cos[k * step];
-          const wi = sign * this.sin[k * step];
-          const a = i + k;
+      for (let k = 0; k < half; k++) {
+        const wr = cosT[k * step];
+        const wi = sign * sinT[k * step];
+        for (let a = k; a < n; a += len) {
           const b = a + half;
-          const xr = re[b] * wr - im[b] * wi;
-          const xi = re[b] * wi + im[b] * wr;
-          re[b] = re[a] - xr;
-          im[b] = im[a] - xi;
-          re[a] += xr;
-          im[a] += xi;
+          const rb = re[b];
+          const ib = im[b];
+          const xr = rb * wr - ib * wi;
+          const xi = rb * wi + ib * wr;
+          const ra = re[a];
+          const ia = im[a];
+          re[b] = ra - xr;
+          im[b] = ia - xi;
+          re[a] = ra + xr;
+          im[a] = ia + xi;
         }
       }
     }

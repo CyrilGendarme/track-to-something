@@ -147,7 +147,7 @@ export class AnalysisEngine {
       fftSize: 1024,
       slowWindowMs: 150,
       bpmWindowS: 10,
-      bpmIntervalS: 2,
+      bpmIntervalS: 3,
       minBpm: 60,
       maxBpm: 200,
       runBpmInline: true,
@@ -240,10 +240,10 @@ export class AnalysisEngine {
     return out;
   }
 
-  /** The last `bpmWindowS` seconds, decimated to ~22 kHz (for an external BPM worker). */
+  /** The last `bpmWindowS` seconds, decimated to ~11 kHz (box filter; enough for tempo). */
   bpmInput(): { samples: Float32Array; sampleRate: number } {
     const n = this.ringFilled;
-    const factor = this.sampleRate >= 32000 ? 2 : 1;
+    const factor = Math.max(1, Math.round(this.sampleRate / 11025));
     const out = new Float32Array(Math.floor(n / factor));
     const len = this.ring.length;
     let p = (this.ringPos - n + len) % len;
@@ -299,10 +299,15 @@ export class AnalysisEngine {
     let sumMid = 0;
     let sumHigh = 0;
     for (let k = 1; k < mag.length; k++) {
-      const m = Math.hypot(this.re[k], this.im[k]);
+      const re = this.re[k];
+      const im = this.im[k];
+      const m = Math.sqrt(re * re + im * im);
       mag[k] = m;
       const f = k * this.binHz;
-      const d = Math.log1p(100 * m) - Math.log1p(100 * this.prevMag[k]);
+      // prevMag holds log-compressed magnitudes of the previous hop.
+      const lm = Math.log1p(100 * m);
+      const d = lm - this.prevMag[k];
+      this.prevMag[k] = lm;
       const pos = d > 0 ? d : 0;
       fluxAll += pos;
       if (f >= 30 && f <= 150) fluxKick += pos;
@@ -322,7 +327,6 @@ export class AnalysisEngine {
         sumHigh += m;
       }
     }
-    this.prevMag.set(mag);
 
     const onsetHit = this.onsetAll.step(fluxAll);
     const kickHit = this.onsetKick.step(fluxKick);

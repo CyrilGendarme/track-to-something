@@ -173,7 +173,7 @@ export function spectralFluxEnvelope(y: Samples, sr: number, nFft = 2048, hop = 
   const im = new Float64Array(bins);
   for (let f = 0; f < nFrames; f++) {
     fft.forward(y, re, im, win, f * hop);
-    for (let k = 0; k < maxBin; k++) cur[k] = Math.log1p(10 * Math.hypot(re[k], im[k]));
+    for (let k = 0; k < maxBin; k++) cur[k] = Math.log1p(10 * Math.sqrt(re[k] * re[k] + im[k] * im[k]));
     if (f > 0) {
       let s = 0;
       for (let k = 1; k < maxBin; k++) {
@@ -201,14 +201,14 @@ export function trackBeats(env: Float64Array, rate: number, bpm: number, tightne
   const back = new Int32Array(n).fill(-1);
   const lo = Math.round(-2 * period);
   const hi = Math.round(-period / 2);
+  const pens = new Float64Array(hi - lo + 1);
+  for (let o = lo; o <= hi; o++) pens[o - lo] = -tightness * Math.log(-o / period) ** 2;
   for (let i = 0; i < n; i++) {
     let best = -Infinity;
     let arg = -1;
-    for (let o = lo; o <= hi; o++) {
+    for (let o = Math.max(lo, -i); o <= hi; o++) {
       const j = i + o;
-      if (j < 0) continue;
-      const pen = -tightness * Math.log(-o / period) ** 2;
-      const v = score[j] + pen;
+      const v = score[j] + pens[o - lo];
       if (v > best) {
         best = v;
         arg = j;
