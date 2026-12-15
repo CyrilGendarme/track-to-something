@@ -9,7 +9,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Outputs } from "./outputs";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { showSplash } = require("@popuri/kit/electron/splash") as { showSplash(o: { appName: string }): { handOver(w: BrowserWindow): void; close?(): void } };
+const { showSplash } = require("@popuri/kit/electron/splash") as { showSplash(o: { appName: string; fontPath?: string }): { handOver(w: BrowserWindow): void; close?(): void } };
 
 const APP_NAME = "Track to Something";
 const SCHEME = "app";
@@ -74,7 +74,9 @@ function registerIpc(win: BrowserWindow): void {
 }
 
 async function createWindow(): Promise<void> {
-  const splash = showSplash({ appName: APP_NAME });
+  // The kit's font cannot be found from the bundled main process: ship it as a resource.
+  const fontPath = app.isPackaged ? path.join(process.resourcesPath, "fonts/Staatliches-Regular.ttf") : path.resolve(app.getAppPath(), "../../../popuri-kit/fonts/Staatliches-Regular.ttf");
+  const splash = showSplash({ appName: APP_NAME, fontPath });
   const win = new BrowserWindow({
     width: 1440,
     height: 900,
