@@ -5,7 +5,8 @@
   "description": "Popuri Track to Something: live audio analysis to audio-reactive visuals (web, desktop, mobile).",
   "workspaces": [
     "packages/*",
-    "apps/web"
+    "apps/web",
+    "apps/desktop"
   ],
   "scripts": {
     "test": "npm run test -w @tts/core",

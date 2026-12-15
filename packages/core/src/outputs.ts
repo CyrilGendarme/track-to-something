@@ -181,7 +181,7 @@ export function srtUrl(host: string, port: number, latencyMs: number, mode: "cal
 /** ffmpeg arguments: stdin video (+ pipe:3 audio) -> MPEG-TS over SRT or FLV over RTMP(S). */
 export function buildFfmpegArgs(target: { kind: "srt" | "rtmp"; url: string }, input: StreamInput, encoder: HwEncoder = "libx264"): string[] {
   const fmt = target.kind === "srt" ? STREAM_FORMATS.srt : input.height <= 720 ? STREAM_FORMATS.rtmp720 : STREAM_FORMATS.rtmp;
-  const args = ["-hide_banner", "-loglevel", "warning", "-fflags", "nobuffer"];
+  const args = ["-hide_banner", "-loglevel", "warning", "-fflags", "nobuffer", "-probesize", "32", "-analyzeduration", "0"];
   if (input.video === "h264") args.push("-f", "h264", "-framerate", String(input.fps), "-i", "pipe:0");
   else args.push("-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${input.width}x${input.height}`, "-framerate", String(input.fps), "-i", "pipe:0");
   if (input.audio) args.push("-f", "s16le", "-ar", String(input.audio.sampleRate), "-ac", String(input.audio.channels), "-i", "pipe:3");

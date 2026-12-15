@@ -65,9 +65,14 @@ export class StreamEncoder {
         return;
       }
       const keyFrame = this.frameIndex % Math.round(this.fps * (this.kind === "srt" ? 1 : 2)) === 0;
-      const frame = new VideoFrame(this.source, { timestamp: Math.round((this.frameIndex * 1e6) / this.fps) });
-      this.encoder.encode(frame, { keyFrame });
-      frame.close();
+      try {
+        const frame = new VideoFrame(this.source, { timestamp: Math.round((this.frameIndex * 1e6) / this.fps) });
+        this.encoder.encode(frame, { keyFrame });
+        frame.close();
+      } catch (e) {
+        this.dropped++;
+        if (this.dropped % 300 === 1) console.error("[stream] encode failed", String(e));
+      }
     } else {
       const bytes = engine.width * engine.height * 4;
       if (!this.rgba || this.rgba.length !== bytes) this.rgba = new Uint8Array(bytes);

@@ -35,7 +35,8 @@ export class Visualizer {
   onStats: ((s: FrameStats) => void) | null = null;
 
   constructor(readonly canvas: HTMLCanvasElement, public audio: AudioPipeline | null, model: AnimationModel, resolution: [number, number] = [1280, 720]) {
-    const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: false, powerPreference: "high-performance", desynchronized: true });
+    // No `desynchronized`: a low-latency canvas cannot be wrapped in a VideoFrame (stream output).
+    const gl = canvas.getContext("webgl2", { antialias: false, alpha: false, preserveDrawingBuffer: false, powerPreference: "high-performance" });
     if (!gl) throw new Error("WebGL2 is not available in this browser.");
     this.engine = new VisualEngine(gl, resolution[0], resolution[1]);
     this.runner = new ModelRunner(model);
