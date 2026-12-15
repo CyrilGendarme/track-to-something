@@ -1,0 +1,60 @@
+{
+  "expo": {
+    "name": "Track to Something",
+    "slug": "track-to-something",
+    "version": "0.1.0",
+    "orientation": "default",
+    "icon": "./assets/images/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#111111",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.popuri.tracktosomething",
+      "infoPlist": {
+        "NSMicrophoneUsageDescription": "Track to Something listens to the music around you to animate the visuals.",
+        "NSPhotoLibraryUsageDescription": "Pick a picture from your library as the visual background."
+      }
+    },
+    "android": {
+      "package": "com.popuri.tracktosomething",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "backgroundColor": "#111111"
+      }
+    },
+    "web": {
+      "favicon": "./assets/images/favicon.png"
+    },
+    "plugins": [
+      "expo-font",
+      "expo-asset",
+      "expo-status-bar",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/images/splash-icon.png",
+          "backgroundColor": "#111111",
+          "resizeMode": "contain",
+          "imageWidth": 180
+        }
+      ],
+      [
+        "react-native-audio-api",
+        {
+          "iosBackgroundMode": false,
+          "iosMicrophonePermission": "Track to Something listens to the music around you to animate the visuals.",
+          "androidPermissions": ["android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS"]
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Pick a picture from your library as the visual background.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      "expo-dev-client"
+    ]
+  }
+}

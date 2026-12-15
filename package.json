@@ -14,7 +14,8 @@
     "build:web": "npm run build -w @tts/web",
     "desktop": "npm run build:web && npm run start -w @tts/desktop",
     "dist:desktop": "npm run build:web && npm run dist -w @tts/desktop",
-    "mobile": "npm run start -w @tts/mobile",
+    "mobile": "npm --prefix apps/mobile start",
+    "mobile:export": "npm --prefix apps/mobile run export",
     "typecheck": "npm run typecheck --workspaces --if-present"
   }
 }
