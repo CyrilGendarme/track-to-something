@@ -1,0 +1,18 @@
+{
+  "name": "track-to-something",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Popuri Track to Something: live audio analysis to audio-reactive visuals (web, desktop, mobile).",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "test": "npm run test -w @tts/core",
+    "dev:web": "npm run dev -w @tts/web",
+    "build:web": "npm run build -w @tts/web",
+    "desktop": "npm run build:web && npm run start -w @tts/desktop",
+    "dist:desktop": "npm run build:web && npm run dist -w @tts/desktop",
+    "mobile": "npm run start -w @tts/mobile",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@tts/visuals",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WebGL2 effect chain of Track to Something: works on any WebGL2RenderingContext (browser, Electron, expo-gl).",
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "exports": { ".": "./src/index.ts" },
+  "scripts": { "typecheck": "tsc --noEmit -p ." },
+  "dependencies": { "@tts/core": "*" },
+  "devDependencies": { "typescript": "~6.0.3" }
+}
