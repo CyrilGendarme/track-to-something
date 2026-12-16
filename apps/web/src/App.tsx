@@ -44,7 +44,7 @@ export default function App() {
   return (
     <MantineProvider theme={mantineTheme} cssVariablesResolver={cssVariablesResolver} defaultColorScheme="dark" forceColorScheme="dark">
       <Notifications position="bottom-right" />
-      <PopuriSplash appName="Track to Something" ready={ready} />
+      <PopuriSplash appName="Track to Something" appId="track-to-something" ready={ready} />
       <AppShell header={{ height: 56 }} navbar={{ width: 200, breakpoint: "sm", collapsed: { desktop: true, mobile: !opened } }} padding="md">
         <AppShell.Header px="md">
           <Group h="100%" justify="space-between" wrap="nowrap">

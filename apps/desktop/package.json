@@ -27,7 +27,7 @@
     "appId": "com.popuri.tracktosomething",
     "productName": "Track to Something",
     "directories": { "output": "release" },
-    "files": ["dist/**", "web-dist/**", "package.json"],
+    "files": ["dist/**", "web-dist/**", "build/icon.png", "package.json"],
     "extraResources": [{ "from": "resources", "to": ".", "filter": ["**/*"] }, { "from": "../../../popuri-kit/fonts/Staatliches-Regular.ttf", "to": "fonts/Staatliches-Regular.ttf" }],
     "win": { "target": ["nsis"] },
     "mac": { "target": ["dmg"], "category": "public.app-category.music" },

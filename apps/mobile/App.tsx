@@ -69,7 +69,7 @@ export default function App() {
         <View style={{ flex: 1, backgroundColor: c.bg }}>
           {/* On a font error, carry on with system fonts rather than staying stuck */}
           {fontsReady && <Shell />}
-          <PopuriSplash appName="Track to Something" ready={fontsReady && modelsReady} />
+          <PopuriSplash appName="Track to Something" appId="track-to-something" ready={fontsReady && modelsReady} />
         </View>
       </SafeAreaProvider>
     </Provider>
