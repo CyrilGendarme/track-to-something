@@ -24,7 +24,7 @@
     "typescript": "~6.0.3"
   },
   "build": {
-    "appId": "com.popuri.tracktosomething",
+    "appId": "fm.popuri.tracktosomething",
     "productName": "Track to Something",
     "directories": { "output": "release" },
     "files": ["dist/**", "web-dist/**", "build/icon.png", "package.json"],

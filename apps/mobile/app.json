@@ -9,14 +9,14 @@
     "backgroundColor": "#111111",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.popuri.tracktosomething",
+      "bundleIdentifier": "fm.popuri.tracktosomething",
       "infoPlist": {
         "NSMicrophoneUsageDescription": "Track to Something listens to the music around you to animate the visuals.",
         "NSPhotoLibraryUsageDescription": "Pick a picture from your library as the visual background."
       }
     },
     "android": {
-      "package": "com.popuri.tracktosomething",
+      "package": "fm.popuri.tracktosomething",
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "monochromeImage": "./assets/images/monochrome-icon.png",
