@@ -17,8 +17,10 @@ logger = logging.getLogger(__name__)
 
 async def test_websocket():
     """Connect to the WebSocket endpoint and print incoming messages."""
-    uri = "ws://127.0.0.1:8768/ws"
-    logger.info(f"Connecting to {uri}...")
+    from src.api.security import load_or_create_token  # Same token as the running API
+
+    uri = f"ws://127.0.0.1:8768/ws?token={load_or_create_token()}"
+    logger.info("Connecting to ws://127.0.0.1:8768/ws ...")
     
     try:
         async with websockets.connect(uri) as websocket:

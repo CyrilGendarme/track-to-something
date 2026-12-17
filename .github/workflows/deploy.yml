@@ -1,0 +1,33 @@
+# Every push to main: build each target and ship it where its secrets allow (web server, GitHub
+# Release + Microsoft Store, Google Play + App Store). A target without its secrets is built
+# only, with a notice. Pipelines and the secrets checklist: popuri-kit/ci/README.md
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "documentation/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # No web version: Track to Something runs as desktop and mobile apps only (Cyril, 2026-12-16)
+  desktop:
+    uses: CyrilGendarme/popuri-kit/.github/workflows/desktop.yml@main
+    permissions:
+      contents: write
+    with:
+      app-id: track-to-something
+      prebuild: npm run build:web
+    secrets: inherit
+
+  mobile:
+    uses: CyrilGendarme/popuri-kit/.github/workflows/mobile.yml@main
+    with:
+      app-id: track-to-something
+      mobile-dir: apps/mobile
+      install-dir: apps/mobile
+    secrets: inherit
+

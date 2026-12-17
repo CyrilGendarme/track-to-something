@@ -216,3 +216,15 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- JS monorepo (feat/multiplatform) ---
+node_modules/
+apps/web/dist/
+apps/desktop/release/
+apps/desktop/web-dist/
+apps/mobile/.expo/
+apps/mobile/dist/
+apps/mobile/android/
+apps/mobile/ios/
+*.tsbuildinfo
+!packages/**/lib/

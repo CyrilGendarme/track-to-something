@@ -1,0 +1,69 @@
+{
+  "name": "@tts/desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Track to Something desktop app (Electron): the web app bundled locally + native outputs (SRT/RTMP via ffmpeg, DDP LEDs, Spout/Syphon).",
+  "author": "Popuri",
+  "main": "dist/main.cjs",
+  "scripts": {
+    "build:main": "node build.mjs",
+    "copy:web": "node -e \"require('fs').cpSync('../web/dist','web-dist',{recursive:true})\"",
+    "start": "npm run build:main && npm run copy:web && electron .",
+    "dist": "npm run build:main && npm run copy:web && electron-builder",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@popuri/kit": "file:../../../popuri-kit"
+  },
+  "devDependencies": {
+    "@tts/core": "*",
+    "@types/node": "^22.0.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.0.0",
+    "esbuild": "^0.28.2",
+    "typescript": "~6.0.3"
+  },
+  "build": {
+    "appId": "fm.popuri.tracktosomething",
+    "productName": "Track to Something",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "dist/**",
+      "web-dist/**",
+      "build/icon.png",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": ".",
+        "filter": [
+          "**/*"
+        ]
+      },
+      {
+        "from": "../../../popuri-kit/fonts/Staatliches-Regular.ttf",
+        "to": "fonts/Staatliches-Regular.ttf"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.music"
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "executableName": "track-to-something"
+    }
+  }
+}

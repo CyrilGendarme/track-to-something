@@ -11,6 +11,9 @@ data the GUI displays, without depending on the GUI itself.
 - ``GET /features/slow``   - latest SlowFeatures only
 - ``GET /features/bpm``    - latest per-method BPM estimates + consensus
 - ``WS /ws``                - pushes the same ``/features`` payload on an interval
+
+Every endpoint but ``/health`` needs the API token (``Authorization: Bearer <token>`` or
+``?token=<token>``) and requests are rate limited per client IP: see ``src/api/security.py``.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from aiohttp import web
 from src.analysis.bpm_detectors import consensus_bpm
 from src.config import API_HOST, API_PORT
 from src.engine.pipeline import FeatureCache
+from src.api.security import AccessControl, load_or_create_token
 
 logger = logging.getLogger(__name__)
 
@@ -65,8 +69,14 @@ def _feature_snapshot(feature_cache: FeatureCache) -> dict[str, Any]:
 
 @web.middleware
 async def _cors_middleware(request: web.Request, handler) -> web.StreamResponse:
-    """Allow any local page/app to fetch this API (loopback-only server anyway)."""
-    response = await handler(request)
+    """Allow any local page/app to fetch this API: the API token (security.py) protects the data."""
+    if request.method == "OPTIONS":  # Preflight of a request carrying the Authorization header
+        response = web.Response(status=204)
+        response.headers["Access-Control-Allow-Headers"] = "Authorization"
+        response.headers["Access-Control-Allow-Methods"] = "GET"
+        response.headers["Access-Control-Max-Age"] = "600"
+    else:
+        response = await handler(request)
     response.headers["Access-Control-Allow-Origin"] = "*"
     return response
 
@@ -80,8 +90,17 @@ class AnalysisAPIServer:
     (or nulls before analysis has ever produced any).
     """
 
-    def __init__(self, feature_cache: FeatureCache, host: str = API_HOST, port: int = API_PORT):
+    def __init__(
+        self,
+        feature_cache: FeatureCache,
+        host: str = API_HOST,
+        port: int = API_PORT,
+        token: str | None = None,
+    ):
         self.feature_cache = feature_cache
+        # API token: given, else MOSHPRO_API_TOKEN, else the shared token file (security.py)
+        self.token = token or load_or_create_token()
+        self.access = AccessControl(self.token)
         self.host = host
         self.port = port
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -137,7 +156,8 @@ class AnalysisAPIServer:
     async def _start_server(self) -> None:
         self._shutdown_event = asyncio.Event()  # Create with current event loop
         self._broadcast_queue = asyncio.Queue()  # Event-driven broadcast signaling
-        app = web.Application(middlewares=[_cors_middleware])
+        # CORS outermost so that 401 / 429 answers reach browser clients too
+        app = web.Application(middlewares=[_cors_middleware, self.access.middleware], client_max_size=4096)
         app.router.add_get("/health", self._handle_health)
         app.router.add_get("/features", self._handle_features)
         app.router.add_get("/features/fast", self._handle_features_fast)
@@ -152,7 +172,7 @@ class AnalysisAPIServer:
         # Register event-driven callback: when features update, signal broadcast
         self.feature_cache.set_update_callback(self._on_features_updated)
         asyncio.ensure_future(self._broadcast_loop())
-        logger.info(f"[AnalysisAPIServer] Listening on http://{self.host}:{self.port} (event-driven WebSocket)")
+        logger.info(f"[AnalysisAPIServer] Listening on http://{self.host}:{self.port} (event-driven WebSocket, API token required)")
 
     async def _shutdown(self) -> None:
         # Unregister callback before shutting down
@@ -194,8 +214,18 @@ class AnalysisAPIServer:
         })
 
     async def _handle_ws(self, request: web.Request) -> web.WebSocketResponse:
-        ws = web.WebSocketResponse()
-        await ws.prepare(request)
+        ip = self.access.client_ip(request)
+        if not self.access.open_websocket(ip):
+            return web.json_response(
+                {"detail": "Too many open WebSockets.", "code": "too_many_connections"}, status=429
+            )
+        try:
+            # Push-only: tiny incoming frames; heartbeat drops dead peers instead of holding a slot
+            ws = web.WebSocketResponse(max_msg_size=4096, heartbeat=20.0)
+            await ws.prepare(request)
+        except BaseException:
+            self.access.close_websocket(ip)
+            raise
         self._websockets.add(ws)
         logger.debug(f"[AnalysisAPIServer] WebSocket client connected ({len(self._websockets)} total)")
         try:
@@ -203,6 +233,7 @@ class AnalysisAPIServer:
                 pass  # Push-only endpoint; client messages are ignored
         finally:
             self._websockets.discard(ws)
+            self.access.close_websocket(ip)
             logger.debug(f"[AnalysisAPIServer] WebSocket client disconnected ({len(self._websockets)} total)")
         return ws
 

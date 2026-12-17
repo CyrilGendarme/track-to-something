@@ -1,5 +1,7 @@
 # MoshPro Spout OBS Glue Script
 
+> Web, desktop and mobile versions (TypeScript): see [MULTIPLATFORM.md](MULTIPLATFORM.md).
+
 Real-time audio analysis engine for audio-reactive visualizations, games, and effects.
 
 ## Quick Start
